@@ -4,13 +4,16 @@ import { PackageOpen, Sparkles, Trash2, Edit3, Loader2 } from 'lucide-react';
 
 interface Product {
   id: string;
-  name: string;
-  image_url: string;
-  size: string;
-  ip_rating: string;
+  model_number: string; // Changed from name
+  img_url: string;      // Changed from image_url
   price: number;
-  colour: string;
-  cutout_size: string;
+  specifications: {     // New Specifications object
+    size?: string;
+    colour?: string;
+    ip_rating?: string;
+    cutout_size?: string;
+    [key: string]: any;
+  };
 }
 
 interface ProductListProps {
@@ -44,8 +47,8 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
     }
   };
 
-  const handleDelete = async (id: string, name: string) => {
-    if (!window.confirm(`Are you sure you want to delete "${name}"?`)) return;
+  const handleDelete = async (id: string, model_number: string) => {
+    if (!window.confirm(`Are you sure you want to delete "${model_number}"?`)) return;
     
     setDeletingId(id);
     try {
@@ -103,7 +106,7 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
               index !== products.length - 1 ? 'border-b border-border/40' : ''
             }`}
           >
-            {/* Checkbox Placeholder for select all/bulk actions if needed in future */}
+            {/* Checkbox Placeholder */}
             <div className="pl-2">
               <input 
                 type="checkbox" 
@@ -113,29 +116,31 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
 
             {/* Thumbnail Image */}
             <div className="w-14 h-14 shrink-0 rounded-lg bg-background border border-border/40 flex items-center justify-center overflow-hidden shadow-sm relative">
-              {p.image_url ? (
-                <img src={p.image_url} alt={p.name} className="w-full h-full object-cover" />
+              {p.img_url ? (
+                <img src={p.img_url} alt={p.model_number} className="w-full h-full object-cover" />
               ) : (
                 <div className="text-muted-foreground/30 text-[10px] font-medium tracking-wider">NO IMG</div>
               )}
             </div>
 
-            {/* Product Details (Name & Subtitle) */}
+            {/* Product Details (Model & Specs) */}
             <div className="flex-1 min-w-0 pr-4">
               <h3 className="font-semibold text-foreground text-[15px] truncate cursor-pointer hover:text-primary transition-colors">
-                {p.name}
+                {p.model_number}
               </h3>
               <p className="text-sm text-muted-foreground truncate mt-0.5">
-                {p.size ? `Size: ${p.size}` : 'Lighting Fixture'} {p.ip_rating ? `• ${p.ip_rating}` : ''}
+                {p.specifications?.size ? `Size: ${p.specifications.size}` : 'Lighting Fixture'} 
+                {p.specifications?.ip_rating ? ` • ${p.specifications.ip_rating}` : ''}
+                {p.specifications?.colour ? ` • ${p.specifications.colour}` : ''}
               </p>
             </div>
 
-            {/* Price aligned specifically like the screenshot */}
+            {/* Price */}
             <div className="font-medium text-[15px] text-foreground w-28 text-right whitespace-nowrap">
               {p.price ? `₹${p.price.toLocaleString()}` : '-'}
             </div>
 
-            {/* Action Buttons (Ghost icons) */}
+            {/* Action Buttons */}
             <div className="flex items-center justify-end w-20 gap-1 pr-2 opacity-50 group-hover:opacity-100 transition-opacity">
               <button 
                 onClick={() => onEditClick(p)}
@@ -145,7 +150,7 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
                 <Edit3 className="w-[18px] h-[18px]" strokeWidth={1.5} />
               </button>
               <button 
-                onClick={() => handleDelete(p.id, p.name)}
+                onClick={() => handleDelete(p.id, p.model_number)}
                 disabled={deletingId === p.id}
                 className="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-colors disabled:opacity-50"
                 title="Delete Product"
@@ -157,7 +162,6 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
                 )}
               </button>
             </div>
-            
           </div>
         ))}
       </div>
