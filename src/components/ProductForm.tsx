@@ -1,5 +1,7 @@
 import React, { useState, useEffect } from 'react';
-import { UploadCloud, CheckCircle2, Loader2, ImagePlus, PlusCircle, Trash2 } from 'lucide-react';
+import { 
+  CheckCircle2, Loader2, ImagePlus, Info, Layers, Plus, Trash2, ChevronDown, ChevronUp, Palette, Tag, UploadCloud, Ruler, Zap
+} from 'lucide-react';
 import { supabase } from '../supabaseClient';
 
 interface ProductFormProps {
@@ -7,103 +9,289 @@ interface ProductFormProps {
   productToEdit: any | null;
 }
 
-interface SpecField {
-  key: string;
-  value: string;
+interface Finish {
+  id: string;
+  name: string;
+}
+
+interface SKU {
+  id: string;
+  price_inr: number;
+  light_colour: string;
+}
+
+interface Wattage {
+  id: string;
+  wattage: number;
+  shape: 'RD' | 'SQ';
+  dim_diameter_mm: number;
+  dim_length_mm: number;
+  dim_width_mm: number;
+  dim_height_mm: number;
+  cutout_diam_mm: number;
+  cutout_length_mm: number;
+  cutout_width_mm: number;
+  lumen_min: number;
+  lumen_max: number;
+  voltage_range: string;
+  skus: SKU[];
+  isExpanded?: boolean;
+}
+
+interface FinishGroup {
+  id: string;
+  finish_id: string;
+  imageFile: File | null;
+  imagePreview: string;
+  wattages: Wattage[];
 }
 
 export default function ProductForm({ onSuccess, productToEdit }: ProductFormProps) {
   const [loading, setLoading] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState('');
+  const [finishes, setFinishes] = useState<Finish[]>([]);
 
-  const [formData, setFormData] = useState({
-    model_number: '', // Changed from name
-    size: '',
-    ip_rating: '',
-    price: '',
-    colour: '',
-    cutout_size: ''
+  const [productData, setProductData] = useState({
+    model_number: '',
+    series_name: '',
+    category: 'spot_lights',
+    led_brand: 'osram' as any,
+    ip_rating: 20,
+    cri_min: 80,
+    cri_max: 90,
+    beam_angle: 36,
+    warranty_years: 2,
+    has_anti_glare: false,
+    has_dali: false,
+    has_triac_dimming: false,
+    has_cct_remote: false,
+    has_bluetooth: false,
+    ies_available: false,
+    is_tiltable: false,
+    is_shadow_less: false,
+    notes: '',
   });
 
-  const [extraSpecs, setExtraSpecs] = useState<SpecField[]>([]);
-  const [imageFile, setImageFile] = useState<File | null>(null);
-  const [imagePreview, setImagePreview] = useState<string>('');
-
-  // Handle Image Paste from Clipboard
-  useEffect(() => {
-    const handlePaste = (e: ClipboardEvent) => {
-      const items = e.clipboardData?.items;
-      if (!items) return;
-      
-      for (let i = 0; i < items.length; i++) {
-        if (items[i].type.indexOf('image') !== -1) {
-          const file = items[i].getAsFile();
-          if (file) {
-            setImageFile(file);
-            setImagePreview(URL.createObjectURL(file));
-          }
+  const [finishGroups, setFinishGroups] = useState<FinishGroup[]>([
+    {
+      id: crypto.randomUUID(),
+      finish_id: '',
+      imageFile: null,
+      imagePreview: '',
+      wattages: [
+        {
+          id: crypto.randomUUID(),
+          wattage: 7.0, shape: 'RD',
+          dim_diameter_mm: 0, dim_length_mm: 0, dim_width_mm: 0, dim_height_mm: 0,
+          cutout_diam_mm: 0, cutout_length_mm: 0, cutout_width_mm: 0,
+          lumen_min: 0, lumen_max: 0,
+          voltage_range: 'AC 85-265V',
+          isExpanded: true,
+          skus: [{ id: crypto.randomUUID(), price_inr: 0, light_colour: 'warm_white_3k' }]
         }
-      }
-    };
+      ]
+    }
+  ]);
 
-    window.addEventListener('paste', handlePaste);
-    return () => window.removeEventListener('paste', handlePaste);
+  useEffect(() => {
+    fetchFinishes();
   }, []);
 
+  // --- EDIT MODE: POPULATE STATE ---
   useEffect(() => {
     if (productToEdit) {
-      setFormData({
-        model_number: productToEdit.model_number || '', // Changed from name
-        size: productToEdit.specifications?.size || '', // Pull from specifications
-        ip_rating: productToEdit.specifications?.ip_rating || '', // Pull from specifications
-        price: productToEdit.price ? productToEdit.price.toString() : '',
-        colour: productToEdit.specifications?.colour || '', // Pull from specifications
-        cutout_size: productToEdit.specifications?.cutout_size || '' // Pull from specifications
+      setProductData({
+        model_number: productToEdit.model_number || '',
+        series_name: productToEdit.series_name || '',
+        category: productToEdit.category || 'spot_lights',
+        led_brand: productToEdit.led_brand || 'osram',
+        ip_rating: productToEdit.ip_rating || 20,
+        cri_min: productToEdit.cri_min || 80,
+        cri_max: productToEdit.cri_max || 90,
+        beam_angle: productToEdit.beam_angle || 36,
+        warranty_years: productToEdit.warranty_years || 2,
+        has_anti_glare: productToEdit.has_anti_glare || false,
+        has_dali: productToEdit.has_dali || false,
+        has_triac_dimming: productToEdit.has_triac_dimming || false,
+        has_cct_remote: productToEdit.has_cct_remote || false,
+        has_bluetooth: productToEdit.has_bluetooth || false,
+        ies_available: productToEdit.ies_available || false,
+        is_tiltable: productToEdit.is_tiltable || false,
+        is_shadow_less: productToEdit.is_shadow_less || false,
+        notes: productToEdit.notes || '',
       });
-      if (productToEdit.img_url) {
-        setImagePreview(productToEdit.img_url); // Changed from image_url
-      }
-      if (productToEdit.specifications) {
-        // Exclude the known keys that we already mapped to formData
-        const knownKeys = ['size', 'colour', 'ip_rating', 'cutout_size'];
-        const parsedSpecs = Object.entries(productToEdit.specifications)
-          .filter(([key]) => !knownKeys.includes(key))
-          .map(([key, value]) => ({
-            key,
-            value: String(value)
-          }));
-        setExtraSpecs(parsedSpecs);
+
+      const dbVariants = productToEdit.product_variant || [];
+      if (dbVariants.length > 0) {
+        const finishMap: Record<string, FinishGroup> = {};
+
+        dbVariants.forEach((v: any) => {
+          const vSkus = v.variant_sku || [];
+          vSkus.forEach((sku: any) => {
+            const fId = sku.finish_id;
+            if (!finishMap[fId]) {
+              finishMap[fId] = {
+                id: crypto.randomUUID(),
+                finish_id: fId,
+                imageFile: null,
+                imagePreview: v.img_url || '',
+                wattages: []
+              };
+            }
+
+            let existingW = finishMap[fId].wattages.find(w => w.wattage === v.wattage && w.shape === v.shape);
+            if (!existingW) {
+              existingW = {
+                id: crypto.randomUUID(),
+                wattage: v.wattage,
+                shape: v.shape,
+                dim_diameter_mm: v.dim_diameter_mm || 0,
+                dim_length_mm: v.dim_length_mm || 0,
+                dim_width_mm: v.dim_width_mm || 0,
+                dim_height_mm: v.dim_height_mm || 0,
+                cutout_diam_mm: v.cutout_diam_mm || 0,
+                cutout_length_mm: v.cutout_length_mm || 0,
+                cutout_width_mm: v.cutout_width_mm || 0,
+                lumen_min: v.lumen_min || 0,
+                lumen_max: v.lumen_max || 0,
+                voltage_range: v.voltage_range || 'AC 85-265V',
+                isExpanded: false,
+                skus: []
+              };
+              finishMap[fId].wattages.push(existingW);
+            }
+
+            if (!existingW.skus.find(s => s.light_colour === sku.light_colour)) {
+              existingW.skus.push({
+                id: crypto.randomUUID(),
+                light_colour: sku.light_colour,
+                price_inr: sku.price_inr
+              });
+            }
+          });
+        });
+
+        const reconstructed = Object.values(finishMap);
+        if (reconstructed.length > 0) {
+            setFinishGroups(reconstructed);
+        }
       }
     }
   }, [productToEdit]);
 
-  const handleTextChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    setFormData(prev => ({ ...prev, [e.target.name]: e.target.value }));
-  };
-
-  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      const file = e.target.files[0];
-      setImageFile(file);
-      setImagePreview(URL.createObjectURL(file));
+  const fetchFinishes = async () => {
+    const { data } = await supabase.from('finish').select('id, name').order('name');
+    if (data) {
+      setFinishes(data);
+      if (!productToEdit) {
+        setFinishGroups(prev => prev.map(g => g.finish_id ? g : { ...g, finish_id: data[0]?.id || '' }));
+      }
     }
   };
 
-  const handleAddSpec = () => {
-    setExtraSpecs([...extraSpecs, { key: '', value: '' }]);
+  const addFinishGroup = () => {
+    setFinishGroups([...finishGroups, {
+      id: crypto.randomUUID(),
+      finish_id: finishes[0]?.id || '',
+      imageFile: null,
+      imagePreview: '',
+      wattages: [{
+        id: crypto.randomUUID(),
+        wattage: 0, shape: 'RD',
+        dim_diameter_mm: 0, dim_length_mm: 0, dim_width_mm: 0, dim_height_mm: 0,
+        cutout_diam_mm: 0, cutout_length_mm: 0, cutout_width_mm: 0,
+        lumen_min: 0, lumen_max: 0,
+        voltage_range: 'AC 85-265V',
+        isExpanded: true,
+        skus: [{ id: crypto.randomUUID(), price_inr: 0, light_colour: 'warm_white_3k' }]
+      }]
+    }]);
   };
 
-  const handleRemoveSpec = (index: number) => {
-    const newSpecs = [...extraSpecs];
-    newSpecs.splice(index, 1);
-    setExtraSpecs(newSpecs);
+  const removeFinishGroup = (id: string) => {
+    if (finishGroups.length <= 1) return;
+    setFinishGroups(finishGroups.filter(g => g.id !== id));
   };
 
-  const handleSpecChange = (index: number, field: 'key' | 'value', value: string) => {
-    const newSpecs = [...extraSpecs];
-    newSpecs[index][field] = value;
-    setExtraSpecs(newSpecs);
+  const updateFinishGroup = (id: string, fields: Partial<FinishGroup>) => {
+    setFinishGroups(finishGroups.map(g => g.id === id ? { ...g, ...fields } : g));
+  };
+
+  const addWattage = (gId: string) => {
+    setFinishGroups(finishGroups.map(g => g.id === gId ? {
+      ...g,
+      wattages: [...g.wattages, {
+        id: crypto.randomUUID(),
+        wattage: 0, shape: 'RD',
+        dim_diameter_mm: 0, dim_length_mm: 0, dim_width_mm: 0, dim_height_mm: 0,
+        cutout_diam_mm: 0, cutout_length_mm: 0, cutout_width_mm: 0,
+        lumen_min: 0, lumen_max: 0,
+        voltage_range: 'AC 85-265V',
+        isExpanded: true,
+        skus: [{ id: crypto.randomUUID(), price_inr: 0, light_colour: 'warm_white_3k' }]
+      }]
+    } : g));
+  };
+
+  const removeWattage = (gId: string, wId: string) => {
+    setFinishGroups(finishGroups.map(g => g.id === gId ? {
+      ...g,
+      wattages: g.wattages.length > 1 ? g.wattages.filter(w => w.id !== wId) : g.wattages
+    } : g));
+  };
+
+  const updateWattage = (gId: string, wId: string, fields: Partial<Wattage>) => {
+    setFinishGroups(finishGroups.map(g => g.id === gId ? {
+      ...g,
+      wattages: g.wattages.map(w => w.id === wId ? { ...w, ...fields } : w)
+    } : g));
+  };
+
+  const addSku = (gId: string, wId: string) => {
+    setFinishGroups(finishGroups.map(g => g.id === gId ? {
+      ...g,
+      wattages: g.wattages.map(w => w.id === wId ? {
+        ...w,
+        skus: [...w.skus, { id: crypto.randomUUID(), price_inr: 0, light_colour: 'warm_white_3k' }]
+      } : w)
+    } : g));
+  };
+
+  const removeSku = (gId: string, wId: string, sId: string) => {
+    setFinishGroups(finishGroups.map(g => g.id === gId ? {
+      ...g,
+      wattages: g.wattages.map(w => w.id === wId ? {
+        ...w,
+        skus: w.skus.length > 1 ? w.skus.filter(s => s.id !== sId) : w.skus
+      } : w)
+    } : g));
+  };
+
+  const updateSku = (gId: string, wId: string, sId: string, fields: Partial<SKU>) => {
+    setFinishGroups(finishGroups.map(g => g.id === gId ? {
+      ...g,
+      wattages: g.wattages.map(w => w.id === wId ? {
+        ...w,
+        skus: w.skus.map(s => s.id === sId ? { ...s, ...fields } : s)
+      } : w)
+    } : g));
+  };
+
+  const handleProductChange = (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>) => {
+      const { name, value, type } = e.target;
+      setProductData(prev => ({ ...prev, [name]: type === 'number' ? parseFloat(value) : value }));
+  };
+
+  const handleToggle = (name: string) => {
+    setProductData(prev => ({ ...prev, [name]: !(prev as any)[name] }));
+  };
+
+  const handleImageFileChange = (gId: string, file: File) => {
+    updateFinishGroup(gId, {
+      imageFile: file,
+      imagePreview: URL.createObjectURL(file)
+    });
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -112,273 +300,314 @@ export default function ProductForm({ onSuccess, productToEdit }: ProductFormPro
     setError('');
 
     try {
-      if (!formData.model_number) throw new Error("Model number is required.");
+      if (!productData.model_number) throw new Error("Model number is required.");
+      
+      let productId = '';
+      
+      // 1. Update/Add Product row
+      if (productToEdit) {
+        productId = productToEdit.id;
+        const { error: upError } = await supabase
+          .from('product')
+          .update({ ...productData })
+          .eq('id', productId);
+        if (upError) throw upError;
 
-      let img_url = productToEdit?.img_url || null; // Changed from image_url
+        // --- MANUAL CASCADE CLEANUP ---
+        // Get existing variants to remove their SKUs first (to satisfy FK constraints)
+        const { data: oldVars } = await supabase
+          .from('product_variant')
+          .select('id')
+          .eq('product_id', productId);
+        
+        if (oldVars && oldVars.length > 0) {
+          const oldIds = oldVars.map(v => v.id);
+          const { error: skuDelErr } = await supabase.from('variant_sku').delete().in('variant_id', oldIds);
+          if (skuDelErr) throw skuDelErr;
+        }
 
-      if (imageFile) {
-        const fileExt = imageFile.name.split('.').pop();
-        const fileName = `${Math.random().toString(36).substring(2)}.${fileExt}`;
-        const filePath = `${fileName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from('product-images')
-          .upload(filePath, imageFile);
-
-        if (uploadError) throw uploadError;
-
-        const { data: { publicUrl } } = supabase.storage
-          .from('product-images')
-          .getPublicUrl(filePath);
-
-        img_url = publicUrl;
+        const { error: varDelErr } = await supabase.from('product_variant').delete().eq('product_id', productId);
+        if (varDelErr) throw varDelErr;
+      } else {
+        const { data: product, error: pError } = await supabase
+          .from('product')
+          .insert([{ ...productData }])
+          .select().single();
+        if (pError) throw pError;
+        productId = product.id;
       }
 
-      // Build specifications JSONB object
-      const specifications = {
-        size: formData.size,
-        colour: formData.colour,
-        ip_rating: formData.ip_rating,
-        cutout_size: formData.cutout_size,
-        ...extraSpecs.reduce((acc, curr) => {
-          if (curr.key.trim() && curr.value.trim()) {
-            acc[curr.key.trim()] = curr.value.trim();
+      // --- CONSOLIDATION LOGIC: Group variants by (wattage, shape) ---
+      const consolidatedVariants: Record<string, { w: Wattage, img_url: string }> = {};
+      
+      for (const group of finishGroups) {
+        let current_group_img = group.imagePreview;
+
+        if (group.imageFile) {
+          const fileExt = group.imageFile.name.split('.').pop();
+          const fileName = `${productId}/${group.finish_id}_${Date.now()}.${fileExt}`;
+          const { error: uploadErr } = await supabase.storage.from('product-images').upload(fileName, group.imageFile);
+          if (uploadErr) throw uploadErr;
+          const { data: { publicUrl } } = supabase.storage.from('product-images').getPublicUrl(fileName);
+          current_group_img = publicUrl;
+        }
+
+        for (const w of group.wattages) {
+          const key = `${w.wattage}_${w.shape}`;
+          // If multiple groups have the same wattage, the LAST one's image wins 
+          // (or we could just take the first one).
+          if (!consolidatedVariants[key]) {
+            consolidatedVariants[key] = { w, img_url: current_group_img };
           }
-          return acc;
-        }, {} as Record<string, string>)
-      };
+        }
+      }
 
-      const payload = {
-        model_number: formData.model_number,
-        price: formData.price ? parseFloat(formData.price) : null,
-        img_url: img_url, // Changed from image_url
-        specifications: specifications // Changed from extra_specs
-      };
+      // 2. Insert Unique Variants and Build ID Map
+      const variantIdMap: Record<string, string> = {};
+      const uniqueVariations = Object.values(consolidatedVariants);
 
-      if (productToEdit) {
-        const { error: updateError } = await supabase
-          .from('lighting_products')
-          .update(payload)
-          .eq('id', productToEdit.id);
+      for (const item of uniqueVariations) {
+        const w = item.w;
+        const { data: variant, error: vError } = await supabase
+          .from('product_variant')
+          .insert([{ 
+            product_id: productId,
+            wattage: w.wattage, shape: w.shape,
+            dim_diameter_mm: w.dim_diameter_mm, dim_length_mm: w.dim_length_mm, 
+            dim_width_mm: w.dim_width_mm, dim_height_mm: w.dim_height_mm,
+            cutout_diam_mm: w.cutout_diam_mm, cutout_length_mm: w.cutout_length_mm, 
+            cutout_width_mm: w.cutout_width_mm, voltage_range: w.voltage_range,
+            lumen_min: w.lumen_min, lumen_max: w.lumen_max,
+            img_url: item.img_url
+          }])
+          .select().single();
+        if (vError) throw vError;
+        
+        const key = `${w.wattage}_${w.shape}`;
+        variantIdMap[key] = variant.id;
+      }
 
-        if (updateError) throw updateError;
-      } else {
-        const { error: insertError } = await supabase
-          .from('lighting_products')
-          .insert([payload]);
+      // 3. Insert SKUs linked to the correct variant IDs
+      for (const group of finishGroups) {
+        for (const w of group.wattages) {
+          const key = `${w.wattage}_${w.shape}`;
+          const dbVariantId = variantIdMap[key];
+          
+          if (!dbVariantId) continue;
 
-        if (insertError) throw insertError;
+          const skusToInsert = w.skus.map(s => ({ 
+            variant_id: dbVariantId, 
+            finish_id: group.finish_id,
+            light_colour: s.light_colour,
+            price_inr: s.price_inr
+          }));
+          
+          const { error: sError } = await supabase.from('variant_sku').insert(skusToInsert);
+          if (sError) throw sError;
+        }
       }
 
       setSuccess(true);
-      setTimeout(() => {
-        onSuccess();
-      }, 1500);
-
+      setTimeout(() => onSuccess(), 1500);
     } catch (err: any) {
-      setError(err.message || "An error occurred while saving.");
+      console.error(err);
+      setError(err.message || "An error occurred.");
     } finally {
       setLoading(false);
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    // If the key pressed is Enter
-    if (e.key === 'Enter') {
-      // Get the target and check if it's a button (we want standard click/enter behavior on buttons)
-      const target = e.target as HTMLElement;
-      if (target.tagName.toLowerCase() === 'button') return;
-
-      // Prevent default form submission
-      e.preventDefault();
-      
-      // Get all focusable elements within the form
-      const form = e.currentTarget;
-      const elements = Array.from(form.querySelectorAll('input, select, textarea')) as HTMLElement[];
-      const index = elements.indexOf(target);
-      
-      // If there's a next element, focus it
-      if (index > -1 && index < elements.length - 1) {
-        elements[index + 1].focus();
-      }
-    }
-  };
-
   if (success) {
     return (
-      <div className="flex flex-col items-center justify-center h-full gap-4 animate-in fade-in zoom-in duration-500">
-        <div className="rounded-full bg-emerald-500/20 p-6 flex items-center justify-center">
-          <CheckCircle2 className="w-16 h-16 text-emerald-500" />
+      <div className="flex flex-col items-center justify-center py-20 gap-4 text-center">
+        <CheckCircle2 className="w-16 h-16 text-green-500" />
+        <div className="space-y-1">
+            <h2 className="text-2xl font-bold text-slate-800">{productToEdit ? 'Product Updated' : 'Product Added'}</h2>
+            <p className="text-slate-500 text-sm">Product variations have been synchronized with the database.</p>
         </div>
-        <h2 className="text-2xl font-bold">Successfully Saved!</h2>
-        <p className="text-muted-foreground">Redirecting to catalog...</p>
       </div>
     );
   }
 
   return (
-    <div className="bg-card/40 backdrop-blur-3xl border border-border/50 rounded-2xl shadow-xl overflow-hidden p-8 animate-in fade-in slide-in-from-bottom-4 duration-700">
-      <form 
-        onSubmit={handleSubmit} 
-        onKeyDown={handleKeyDown}
-        className="flex flex-col gap-8"
-      >
+    <div className="animate-in fade-in duration-500">
+      <form onSubmit={handleSubmit} className="space-y-10">
+        {error && <div className="bg-red-50 text-red-700 border border-red-200 px-4 py-3 rounded text-sm flex items-center gap-2">
+          <Info className="w-4 h-4" /> {error}
+        </div>}
 
-        {error && <div className="bg-destructive/20 text-destructive border border-destructive/50 px-4 py-3 rounded-lg text-sm">{error}</div>}
-
-        {/* TOP SECTION: Basic Details & Image Upload */}
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12">
-          
-          {/* Basic Details (Left) */}
-          <div className="space-y-6">
-            <h3 className="text-xl font-semibold border-b border-border/50 pb-3">Basic Information</h3>
-            <div className="space-y-4">
-              <div className="space-y-1.5 focus-within:text-primary transition-colors">
-                <label className="text-sm font-medium opacity-80 pl-1">Model Number *</label>
-                <input 
-                  required 
-                  name="model_number" 
-                  value={formData.model_number} 
-                  onChange={handleTextChange} 
-                  placeholder="e.g. MLXT-132" 
-                  className="w-full bg-background/50 border border-border/60 rounded-xl px-5 py-3 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition-all shadow-sm" 
-                />
+        <div className="space-y-6">
+           <div className="flex items-center gap-2 border-b border-slate-100 pb-2">
+              <h3 className="font-bold text-slate-800 uppercase tracking-wider text-xs">Standard Product Details</h3>
+           </div>
+           
+           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">Model Number *</label>
+                <input required name="model_number" value={productData.model_number} onChange={handleProductChange} placeholder="e.g. SL-629" className="standard-input w-full" />
               </div>
-
-              <div className="space-y-1.5 focus-within:text-primary transition-colors">
-                <label className="text-sm font-medium opacity-80 pl-1">Price (₹)</label>
-                <input 
-                  name="price" 
-                  type="number" 
-                  step="0.01" 
-                  value={formData.price} 
-                  onChange={handleTextChange} 
-                  placeholder="e.g. 1999" 
-                  className="w-full bg-background/50 border border-border/60 rounded-xl px-5 py-3 focus:outline-none focus:ring-2 focus:ring-primary/40 focus:border-primary/50 transition-all shadow-sm" 
-                />
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">Series Name</label>
+                <input name="series_name" value={productData.series_name} onChange={handleProductChange} placeholder="CLASSY" className="standard-input w-full" />
               </div>
-            </div>
-          </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">Category</label>
+                <select name="category" value={productData.category} onChange={handleProductChange} className="standard-input w-full">
+                  <option value="spot_lights">Spot Lights</option>
+                  <option value="dot_lights">Dot Lights</option>
+                  <option value="laser_lights">Laser Lights</option>
+                  <option value="cob_general">COB General</option>
+                  <option value="surface_lights">Surface Lights</option>
+                </select>
+              </div>
+           </div>
 
-          {/* Image Upload (Right) */}
-          <div className="space-y-6">
-            <div className="flex items-center justify-between border-b border-border/50 pb-3">
-              <h3 className="text-xl font-semibold">Product Image</h3>
-              <span className="text-[10px] uppercase tracking-widest font-bold text-muted-foreground/60 bg-muted/30 px-2 py-0.5 rounded">Paste (Ctrl+V) Supported</span>
-            </div>
-            
-            <div className="w-full border-2 border-dashed border-border/60 hover:border-primary/50 transition-all rounded-2xl overflow-hidden relative group bg-background/30 flex flex-col items-center justify-center min-h-[190px] shadow-sm">
-              {imagePreview ? (
-                <div className="w-full h-full relative">
-                  <img src={imagePreview} alt="Preview" className="w-full h-48 object-contain bg-black/5" />
-                  <div className="absolute inset-0 bg-background/80 backdrop-blur-sm opacity-0 group-hover:opacity-100 flex flex-col items-center justify-center transition-all">
-                    <p className="text-sm font-semibold mb-2">Click or Paste to change</p>
-                    <UploadCloud className="w-6 h-6 text-primary animate-bounce" />
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col items-center justify-center py-10 text-muted-foreground group-hover:text-primary transition-all">
-                  <div className="p-4 bg-muted/40 rounded-full mb-4 group-hover:scale-110 group-hover:bg-primary/10 transition-all duration-500">
-                    <ImagePlus className="w-10 h-10 opacity-70 group-hover:opacity-100 transition-opacity" />
-                  </div>
-                  <p className="font-semibold text-sm">Upload or Paste Image</p>
-                  <p className="text-xs opacity-60 mt-1">Supports JPG, PNG, WEBP</p>
-                </div>
-              )}
-              <input type="file" accept="image/*" onChange={handleImageChange} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-            </div>
-          </div>
+           <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">LED Brand</label>
+                <select name="led_brand" value={productData.led_brand} onChange={handleProductChange} className="standard-input w-full">
+                  <option value="osram">Osram</option><option value="bridgelux">Bridgelux</option><option value="cree">Cree</option><option value="epistar">Epistar</option>
+                </select>
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">IP Rating</label>
+                <input type="number" name="ip_rating" value={productData.ip_rating} onChange={handleProductChange} className="standard-input w-full" />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">Beam Angle (Deg)</label>
+                <input type="number" name="beam_angle" value={productData.beam_angle} onChange={handleProductChange} className="standard-input w-full" />
+              </div>
+              <div className="space-y-1.5">
+                <label className="text-[11px] font-bold text-slate-500 uppercase">CRI Min</label>
+                <input type="number" name="cri_min" value={productData.cri_min} onChange={handleProductChange} className="standard-input w-full" />
+              </div>
+           </div>
         </div>
 
-        {/* BOTTOM SECTION: Core Specs & Extra Details */}
-        <div className="mt-4 space-y-8">
-          <div className="space-y-6 bg-card/60 rounded-2xl p-6 border border-border/40 shadow-sm">
-            <h3 className="text-lg font-semibold flex items-center gap-2">
-              <div className="w-1.5 h-6 bg-primary rounded-full"></div>
-              Technical Specifications
-            </h3>
-            
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Size</label>
-                <input name="size" value={formData.size} onChange={handleTextChange} placeholder="e.g. 100mm" className="w-full bg-background border border-border/60 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all" />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Colour</label>
-                <input name="colour" value={formData.colour} onChange={handleTextChange} placeholder="e.g. 3000K" className="w-full bg-background border border-border/60 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all" />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Cutout</label>
-                <input name="cutout_size" value={formData.cutout_size} onChange={handleTextChange} placeholder="e.g. 85mm" className="w-full bg-background border border-border/60 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all" />
-              </div>
-              <div className="space-y-1.5">
-                <label className="text-xs font-bold uppercase tracking-wider text-muted-foreground">IP Rating</label>
-                <input name="ip_rating" value={formData.ip_rating} onChange={handleTextChange} placeholder="e.g. IP65" className="w-full bg-background border border-border/60 rounded-lg px-4 py-2.5 focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all" />
-              </div>
-            </div>
-          </div>
-
-          {/* Dynamic Extra Specifications */}
-          <div className="space-y-6 bg-card/60 rounded-2xl p-6 border border-border/40 shadow-sm">
-            <div className="flex items-center justify-between mb-4">
-              <h3 className="text-lg font-semibold flex items-center gap-2">
-                <div className="w-1.5 h-6 bg-primary rounded-full"></div>
-                Extra Details
-              </h3>
-              <button
-                type="button"
-                onClick={handleAddSpec}
-                className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-primary bg-primary/10 rounded-md hover:bg-primary/20 transition-colors"
-              >
-                <PlusCircle className="w-3.5 h-3.5" />
-                Add Field
+        <div className="space-y-8">
+           <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <h3 className="font-bold text-slate-800 uppercase tracking-wider text-xs">Body Variations & Wattages</h3>
+              <button type="button" onClick={addFinishGroup} className="text-blue-600 hover:text-blue-800 text-xs font-bold flex items-center gap-1 uppercase">
+                <Plus className="w-4 h-4" /> Add Body Finish Group
               </button>
-            </div>
+           </div>
 
-            <div className="space-y-3">
-              {extraSpecs.length === 0 ? (
-                <p className="text-sm text-muted-foreground italic">No extra specifications added.</p>
-              ) : (
-                extraSpecs.map((spec, index) => (
-                  <div key={index} className="flex gap-3 items-start animate-in fade-in pb-1">
-                    <div className="flex-1 space-y-1">
-                      <input
-                        value={spec.key}
-                        onChange={(e) => handleSpecChange(index, 'key', e.target.value)}
-                        placeholder="Label (e.g. Material)"
-                        className="w-full bg-background border border-border/60 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all"
-                      />
+           <div className="space-y-8">
+             {finishGroups.map((group, gIndex) => (
+               <div key={group.id} className="border border-slate-200 rounded-md p-6 space-y-6 bg-slate-50/30">
+                 <div className="flex items-center justify-between">
+                    <span className="text-[10px] bg-slate-800 text-white px-2 py-0.5 rounded font-bold uppercase">Variation Set #{gIndex+1}</span>
+                    <button onClick={() => removeFinishGroup(group.id)} className="text-red-500 hover:text-red-700 p-1"><Trash2 className="w-5 h-5" /></button>
+                 </div>
+
+                 <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+                    <div className="space-y-4">
+                       <div className="space-y-1.5">
+                          <label className="text-[11px] font-bold text-slate-500 uppercase">Body Color</label>
+                          <select value={group.finish_id} onChange={(e) => updateFinishGroup(group.id, { finish_id: e.target.value })} className="standard-input w-full">
+                             {finishes.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
+                          </select>
+                       </div>
+                       <div className="p-3 bg-blue-50 border border-blue-100 rounded text-[10px] text-blue-700 font-medium">
+                          The image selected here will apply to all wattage options in this group.
+                       </div>
                     </div>
-                    <div className="flex-[2] space-y-1">
-                      <input
-                        value={spec.value}
-                        onChange={(e) => handleSpecChange(index, 'value', e.target.value)}
-                        placeholder="Value (e.g. Polycarbonate)"
-                        className="w-full bg-background border border-border/60 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40 transition-all"
-                      />
+
+                    <div className="relative h-40 bg-white border border-slate-200 rounded flex flex-col items-center justify-center overflow-hidden">
+                       {group.imagePreview ? <img src={group.imagePreview} className="w-full h-full object-contain p-4" /> : (
+                         <div className="text-center space-y-1">
+                             <ImagePlus className="w-8 h-8 text-slate-300 mx-auto" />
+                             <p className="text-[10px] font-bold text-slate-400 uppercase">Upload Finish Image</p>
+                         </div>
+                       )}
+                       <input type="file" onChange={(e) => e.target.files?.[0] && handleImageFileChange(group.id, e.target.files[0])} className="absolute inset-0 opacity-0 cursor-pointer" title="Upload" />
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveSpec(index)}
-                      className="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-lg transition-colors shrink-0"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
+                 </div>
+
+                 <div className="space-y-6 pt-6 border-t border-slate-100">
+                    <div className="flex items-center justify-between">
+                       <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Wattage Matrix</h4>
+                       <button type="button" onClick={() => addWattage(group.id)} className="text-blue-600 hover:text-blue-800 text-[10px] font-bold flex items-center gap-1 uppercase">
+                         <Plus className="w-3.5 h-3.5" /> Add Wattage
+                       </button>
+                    </div>
+
+                    <div className="space-y-4">
+                       {group.wattages.map((w) => (
+                         <div key={w.id} className="bg-white border border-slate-200 rounded p-5 space-y-6 shadow-sm">
+                            <div className="flex flex-wrap items-end gap-6 border-b border-slate-50 pb-4">
+                               <div className="space-y-1.5"><label className="text-[10px] font-bold text-slate-400 uppercase">Power (W)</label>
+                               <input type="number" step="0.1" value={w.wattage} onChange={(e) => updateWattage(group.id, w.id, { wattage: parseFloat(e.target.value) })} className="standard-input w-24 font-bold" /></div>
+                               <div className="space-y-1.5"><label className="text-[10px] font-bold text-slate-400 uppercase">Shape</label>
+                               <select value={w.shape} onChange={(e) => updateWattage(group.id, w.id, { shape: e.target.value as any })} className="standard-input w-32">
+                                 <option value="RD">Round</option><option value="SQ">Square</option>
+                               </select></div>
+                               <div className="space-y-1.5"><label className="text-[10px] font-bold text-slate-400 uppercase">Voltage Range</label>
+                               <input value={w.voltage_range} onChange={(e) => updateWattage(group.id, w.id, { voltage_range: e.target.value })} className="standard-input w-48" /></div>
+                               <button type="button" onClick={() => removeWattage(group.id, w.id)} className="text-red-400 hover:text-red-600 ml-auto pb-2"><Trash2 className="w-4 h-4" /></button>
+                            </div>
+
+                            <div className="grid grid-cols-1 md:grid-cols-2 gap-8 items-start">
+                               <div className="space-y-3">
+                                  <label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Dimensions (mm)</label>
+                                  <div className="grid grid-cols-3 gap-3">
+                                     {w.shape === 'RD' ? (
+                                        <>
+                                          <div className="space-y-1"><label className="text-[8px] font-bold text-slate-500 uppercase">Outer Dia</label><input type="number" value={w.dim_diameter_mm} onChange={(e) => updateWattage(group.id, w.id, { dim_diameter_mm: parseFloat(e.target.value) })} className="w-full standard-input text-xs" /></div>
+                                          <div className="space-y-1"><label className="text-[8px] font-bold text-slate-500 uppercase">Height</label><input type="number" value={w.dim_height_mm} onChange={(e) => updateWattage(group.id, w.id, { dim_height_mm: parseFloat(e.target.value) })} className="w-full standard-input text-xs" /></div>
+                                          <div className="space-y-1"><label className="text-[8px] font-bold text-slate-500 uppercase">Cutout Dia</label><input type="number" value={w.cutout_diam_mm} onChange={(e) => updateWattage(group.id, w.id, { cutout_diam_mm: parseFloat(e.target.value) })} className="w-full standard-input text-xs" /></div>
+                                        </>
+                                     ) : (
+                                        <>
+                                          <div className="space-y-1"><label className="text-[8px] font-bold text-slate-500 uppercase">Length</label><input type="number" value={w.dim_length_mm} onChange={(e) => updateWattage(group.id, w.id, { dim_length_mm: parseFloat(e.target.value) })} className="w-full standard-input text-xs" /></div>
+                                          <div className="space-y-1"><label className="text-[8px] font-bold text-slate-500 uppercase">Width</label><input type="number" value={w.dim_width_mm} onChange={(e) => updateWattage(group.id, w.id, { dim_width_mm: parseFloat(e.target.value) })} className="w-full standard-input text-xs" /></div>
+                                          <div className="space-y-1"><label className="text-[8px] font-bold text-slate-500 uppercase">Height</label><input type="number" value={w.dim_height_mm} onChange={(e) => updateWattage(group.id, w.id, { dim_height_mm: parseFloat(e.target.value) })} className="w-full standard-input text-xs" /></div>
+                                        </>
+                                     )}
+                                  </div>
+                               </div>
+
+                               <div className="space-y-4">
+                                  <div className="flex items-center justify-between"><label className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">Color Variation & Price</label>
+                                  <button type="button" onClick={() => addSku(group.id, w.id)} className="text-[9px] font-bold text-blue-600 hover:underline uppercase">+ Add Light Color</button></div>
+                                  <div className="space-y-2">
+                                     {w.skus.map((s) => (
+                                       <div key={s.id} className="flex gap-3 items-center bg-slate-50 px-3 py-2 rounded border border-slate-100">
+                                          <select value={s.light_colour} onChange={(e) => updateSku(group.id, w.id, s.id, { light_colour: e.target.value })} className="flex-1 bg-transparent text-xs font-bold outline-none border-none p-0 cursor-pointer">
+                                             <option value="warm_white_3k">3000K Warm</option><option value="neutral_white_4k">4000K Neutral</option><option value="cool_white_6k">6000K Cool</option><option value="cct_adjustable">CCT Adjustable</option>
+                                          </select>
+                                          <div className="w-24 flex items-center gap-1"><span className="text-[10px] font-bold opacity-40">₹</span><input type="number" value={s.price_inr} onChange={(e) => updateSku(group.id, w.id, s.id, { price_inr: parseFloat(e.target.value) })} className="w-full bg-transparent text-xs font-bold outline-none border-b border-slate-200 focus:border-blue-500" /></div>
+                                          <button type="button" onClick={() => removeSku(group.id, w.id, s.id)} className="text-slate-300 hover:text-red-500"><Trash2 className="w-3.5 h-3.5" /></button>
+                                       </div>
+                                     ))}
+                                  </div>
+                               </div>
+                            </div>
+                         </div>
+                       ))}
+                    </div>
+                 </div>
+               </div>
+             ))}
+           </div>
         </div>
 
-        <div className="pt-6 border-t border-border/50 flex justify-end">
-          <button
-            type="submit"
-            disabled={loading}
-            className="bg-primary hover:bg-primary/90 text-primary-foreground font-semibold px-10 py-3.5 rounded-xl shadow-lg flex items-center gap-2 transition-all active:scale-[0.98] disabled:opacity-70 disabled:cursor-not-allowed group"
-          >
-            {loading ? <Loader2 className="w-5 h-5 animate-spin" /> : <UploadCloud className="w-5 h-5 group-hover:-translate-y-0.5 transition-transform" />}
-            {loading ? 'Saving...' : productToEdit ? 'Update Changes' : 'Publish Product'}
+        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 pb-8">
+           {[
+             { label: 'Anti Glare', key: 'has_anti_glare' }, { label: 'DALI Option', key: 'has_dali' }, 
+             { label: 'Triac Dim', key: 'has_triac_dimming' }, { label: 'Tiltable', key: 'is_tiltable' },
+             { label: 'CCT Remote', key: 'has_cct_remote' }, { label: 'Bluetooth', key: 'has_bluetooth' }
+           ].map(f => (
+             <label key={f.key} className="flex items-center gap-3 p-3 border border-slate-200 rounded hover:bg-slate-50 cursor-pointer">
+                <input type="checkbox" checked={(productData as any)[f.key]} onChange={() => handleToggle(f.key)} className="w-4 h-4 rounded text-blue-600 focus:ring-blue-500" />
+                <span className="text-[11px] font-bold text-slate-700 uppercase tracking-wider">{f.label}</span>
+             </label>
+           ))}
+        </div>
+
+        <div className="pt-6 border-t border-slate-100 flex justify-end">
+          <button type="submit" disabled={loading} className="btn-blue px-10 py-3 uppercase tracking-widest text-xs">
+             {loading ? <Loader2 className="w-4 h-4 animate-spin text-white" /> : (productToEdit ? 'UPDATE PRODUCT' : 'SAVE PRODUCT & VARIATIONS')}
           </button>
         </div>
       </form>

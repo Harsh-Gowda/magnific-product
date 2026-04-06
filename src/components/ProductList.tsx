@@ -1,27 +1,23 @@
 import { useEffect, useState } from 'react';
 import { supabase } from '../supabaseClient';
-import { PackageOpen, Sparkles, Trash2, Edit3, Loader2 } from 'lucide-react';
+import { PackageOpen, Trash2, Edit3, Loader2, Zap, Layers, ArrowRight } from 'lucide-react';
 
 interface Product {
   id: string;
-  model_number: string; // Changed from name
-  img_url: string;      // Changed from image_url
-  price: number;
-  specifications: {     // New Specifications object
-    size?: string;
-    colour?: string;
-    ip_rating?: string;
-    cutout_size?: string;
-    [key: string]: any;
-  };
+  model_number: string;
+  series_name?: string;
+  category: string;
+  img_url?: string;
+  ip_rating?: number;
+  product_variant?: any[];
 }
 
 interface ProductListProps {
   onAddClick: () => void;
-  onEditClick: (product: Product) => void;
+  onEditClick: (product: any) => void;
 }
 
-export default function ProductList({ onAddClick, onEditClick }: ProductListProps) {
+export default function ProductList({ onEditClick, onAddClick }: ProductListProps) {
   const [products, setProducts] = useState<Product[]>([]);
   const [loading, setLoading] = useState(true);
   const [deletingId, setDeletingId] = useState<string | null>(null);
@@ -34,8 +30,8 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
     setLoading(true);
     try {
       const { data, error } = await supabase
-        .from('lighting_products')
-        .select('*')
+        .from('product')
+        .select('*, product_variant(*, variant_sku(*))')
         .order('created_at', { ascending: false });
 
       if (error) throw error;
@@ -48,123 +44,157 @@ export default function ProductList({ onAddClick, onEditClick }: ProductListProp
   };
 
   const handleDelete = async (id: string, model_number: string) => {
-    if (!window.confirm(`Are you sure you want to delete "${model_number}"?`)) return;
-    
+    // Note: Manual cascade since I cannot ensure ON DELETE CASCADE on the remote DB
     setDeletingId(id);
     try {
-      const { error } = await supabase
-        .from('lighting_products')
+      console.log('Attempting manual cascading delete for product:', id);
+      
+      // 1. Get all variant IDs for this product
+      const { data: variants } = await supabase
+        .from('product_variant')
+        .select('id')
+        .eq('product_id', id);
+      
+      if (variants && variants.length > 0) {
+        const variantIds = variants.map(v => v.id);
+        
+        // 2. Delete all SKUs for these variants
+        const { error: skuError } = await supabase
+          .from('variant_sku')
+          .delete()
+          .in('variant_id', variantIds);
+        if (skuError) throw skuError;
+        
+        // 3. Delete all variants
+        const { error: variantError } = await supabase
+          .from('product_variant')
+          .delete()
+          .eq('product_id', id);
+        if (variantError) throw variantError;
+      }
+      
+      // 4. Delete the product itself
+      const { error: productError } = await supabase
+        .from('product')
         .delete()
         .eq('id', id);
+      if (productError) throw productError;
 
-      if (error) throw error;
-      setProducts(products.filter(p => p.id !== id));
+      setProducts(prev => prev.filter(p => p.id !== id));
+      console.log('Product and its variations deleted successfully');
     } catch (err) {
       console.error('Error deleting product', err);
-      alert('Failed to delete product.');
+      alert('Delete failed: ' + (err as any).message);
     } finally {
       setDeletingId(null);
     }
   };
 
+  const formatCategory = (cat: string) => {
+    if (!cat) return '';
+    return cat.split('_').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' ');
+  };
+
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center text-muted-foreground animate-pulse">
-        <Sparkles className="w-6 h-6 mr-3 text-primary animate-spin" />
-        Fetching products...
+      <div className="flex flex-col items-center justify-center py-20 text-slate-400 text-xs font-bold uppercase tracking-widest gap-3">
+        <Loader2 className="w-5 h-5 animate-spin text-blue-500" />
+        Syncing Product Data...
       </div>
     );
   }
 
   if (products.length === 0) {
     return (
-      <div className="flex flex-col h-[60vh] items-center justify-center text-center border-2 border-dashed border-border/60 rounded-2xl bg-card/10 backdrop-blur-sm animate-in fade-in duration-500">
-        <div className="bg-primary/10 p-5 rounded-full mb-4">
-          <PackageOpen className="w-10 h-10 text-primary" />
+      <div className="flex flex-col items-center justify-center text-center py-20 bg-slate-50 rounded border border-slate-200 border-dashed space-y-4">
+        <PackageOpen className="w-12 h-12 text-slate-200" />
+        <div className="space-y-1">
+            <h3 className="text-sm font-bold text-slate-800">No Products Found</h3>
+            <p className="text-xs text-slate-400">Start by adding your first product variation.</p>
         </div>
-        <h3 className="text-xl font-semibold mb-2">No Products Found</h3>
-        <p className="text-muted-foreground mb-6 max-w-sm">
-          Your product catalog is currently empty. Get started by uploading your first lighting product.
-        </p>
-        <button 
-          onClick={onAddClick}
-          className="bg-primary text-primary-foreground font-medium px-6 py-2.5 rounded-lg shadow-md hover:bg-primary/90 transition-colors"
-        >
-          Add Product
-        </button>
+        <button onClick={onAddClick} className="btn-blue text-xs">ADD PRODUCT</button>
       </div>
     );
   }
 
   return (
-    <div className="w-full bg-card/30 backdrop-blur-xl border border-border/50 rounded-xl overflow-hidden shadow-sm animate-in fade-in slide-in-from-bottom-4 duration-700">
-      <div className="flex flex-col">
-        {products.map((p, index) => (
-          <div 
-            key={p.id} 
-            className={`flex items-center gap-4 p-4 hover:bg-card/60 transition-colors group ${
-              index !== products.length - 1 ? 'border-b border-border/40' : ''
-            }`}
-          >
-            {/* Checkbox Placeholder */}
-            <div className="pl-2">
-              <input 
-                type="checkbox" 
-                className="w-4 h-4 rounded border-border/50 text-primary focus:ring-primary bg-background cursor-pointer"
-              />
+    <div className="divide-y divide-slate-100">
+      {products.map((p) => {
+        const variants = p.product_variant || [];
+        const uniqueWattages = Array.from(new Set(variants.map(v => v.wattage))).sort((a,b) => a-b);
+        const prices = variants.flatMap(v => (v.variant_sku || []).map((s: any) => s.price_inr || 0)).filter(pr => pr > 0);
+        
+        return (
+          <div key={p.id} className="py-5 flex items-center gap-6 hover:bg-slate-50/50 transition-all rounded-md px-4 border border-transparent hover:border-slate-100">
+            {/* Minimal Image */}
+            <div className="w-16 h-16 shrink-0 rounded bg-white border border-slate-200 flex items-center justify-center overflow-hidden">
+               {p.img_url ? (
+                  <img src={p.img_url} alt={p.model_number} className="w-full h-full object-cover" />
+               ) : variants.find(v => v.img_url)?.img_url ? (
+                  <img src={variants.find(v => v.img_url)?.img_url} alt={p.model_number} className="w-full h-full object-cover" />
+               ) : (
+                  <div className="text-slate-100 text-[8px] font-bold">IMAGE</div>
+               )}
             </div>
 
-            {/* Thumbnail Image */}
-            <div className="w-14 h-14 shrink-0 rounded-lg bg-background border border-border/40 flex items-center justify-center overflow-hidden shadow-sm relative">
-              {p.img_url ? (
-                <img src={p.img_url} alt={p.model_number} className="w-full h-full object-cover" />
-              ) : (
-                <div className="text-muted-foreground/30 text-[10px] font-medium tracking-wider">NO IMG</div>
-              )}
+            {/* Product Meta */}
+            <div className="flex-1 min-w-0">
+               <div className="flex items-center gap-3">
+                  <h3 className="font-bold text-slate-900 truncate">{p.model_number}</h3>
+                  {p.series_name && <span className="text-[9px] bg-slate-100 text-slate-500 px-2 py-0.5 rounded border border-slate-200 uppercase font-black">{p.series_name}</span>}
+                  <span className="text-[9px] bg-blue-50 text-blue-600 px-2 py-0.5 rounded font-bold uppercase">{formatCategory(p.category)}</span>
+               </div>
+               
+               <div className="flex items-center gap-4 mt-1 text-[10px] font-bold text-slate-400">
+                  <span className="flex items-center gap-1"><Zap className="w-3 h-3 text-amber-500" /> {uniqueWattages.length > 0 ? `${uniqueWattages.join('W, ')}W` : '--'}</span>
+                  <span className="flex items-center gap-1"><Layers className="w-3 h-3" /> {variants.length} Variations</span>
+               </div>
             </div>
 
-            {/* Product Details (Model & Specs) */}
-            <div className="flex-1 min-w-0 pr-4">
-              <h3 className="font-semibold text-foreground text-[15px] truncate cursor-pointer hover:text-primary transition-colors">
-                {p.model_number}
-              </h3>
-              <p className="text-sm text-muted-foreground truncate mt-0.5">
-                {p.specifications?.size ? `Size: ${p.specifications.size}` : 'Lighting Fixture'} 
-                {p.specifications?.ip_rating ? ` • ${p.specifications.ip_rating}` : ''}
-                {p.specifications?.colour ? ` • ${p.specifications.colour}` : ''}
-              </p>
+            {/* Basic Price Summary */}
+            <div className="hidden md:flex flex-col items-end gap-0.5 min-w-[120px] px-4 border-r border-slate-100">
+               <span className="text-[9px] font-bold text-slate-300 uppercase">Pricing</span>
+               <div className="text-sm font-bold text-slate-800">
+                  {prices.length > 0 ? (
+                    (() => {
+                      const min = Math.min(...prices);
+                      const max = Math.max(...prices);
+                      return min === max ? `₹${min.toLocaleString()}` : `₹${min.toLocaleString()}-${max.toLocaleString()}`;
+                    })()
+                  ) : <span className="opacity-20 italic font-medium">Pending</span>}
+               </div>
             </div>
 
-            {/* Price */}
-            <div className="font-medium text-[15px] text-foreground w-28 text-right whitespace-nowrap">
-              {p.price ? `₹${p.price.toLocaleString()}` : '-'}
-            </div>
-
-            {/* Action Buttons */}
-            <div className="flex items-center justify-end w-20 gap-1 pr-2 opacity-50 group-hover:opacity-100 transition-opacity">
+            {/* Basic Actions */}
+            <div className="flex items-center gap-2">
               <button 
-                onClick={() => onEditClick(p)}
-                className="p-2 text-muted-foreground hover:text-foreground hover:bg-muted/50 rounded-md transition-colors"
-                title="Edit Product"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onEditClick(p);
+                }}
+                className="p-2 text-slate-400 hover:text-blue-600 hover:bg-blue-50 rounded transition-all"
+                title="Edit"
               >
-                <Edit3 className="w-[18px] h-[18px]" strokeWidth={1.5} />
+                <Edit3 className="w-4 h-4" />
               </button>
               <button 
-                onClick={() => handleDelete(p.id, p.model_number)}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  handleDelete(p.id, p.model_number);
+                }}
                 disabled={deletingId === p.id}
-                className="p-2 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-colors disabled:opacity-50"
-                title="Delete Product"
+                className="p-2 text-slate-400 hover:text-red-500 hover:bg-red-50 rounded transition-all"
+                title="Delete"
               >
-                {deletingId === p.id ? (
-                  <Loader2 className="w-[18px] h-[18px] animate-spin" strokeWidth={1.5} />
-                ) : (
-                  <Trash2 className="w-[18px] h-[18px]" strokeWidth={1.5} />
-                )}
+                {deletingId === p.id ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
+              </button>
+              <button onClick={() => onEditClick(p)} className="p-2 text-blue-600 hover:translate-x-1 transition-all">
+                 <ArrowRight className="w-4 h-4" />
               </button>
             </div>
           </div>
-        ))}
-      </div>
+        );
+      })}
     </div>
   );
 }
