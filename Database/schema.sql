@@ -45,7 +45,7 @@ CREATE TABLE "product" (
   "series_name" varchar(40),
   "category" product_category NOT NULL,
   "led_brand" led_brand,
-  "ip_rating" smallint,
+  "ip_rating" smallint
   "cri_min" smallint,
   "cri_max" smallint,
   "beam_angle" smallint,
